@@ -3,7 +3,7 @@
  * มีไว้ให้ดูใน Console ได้ทันทีว่าเบราว์เซอร์กำลังรันโค้ดชุดไหน
  * เคยเสียเวลาไล่บั๊กที่แก้ไปแล้วหลายรอบ เพราะเบราว์เซอร์ผู้ใช้ยังรันไฟล์เก่าที่จำไว้
  */
-const APP_VERSION = '20261209-1400';
+const APP_VERSION = '20261209-1500';
 console.log('%c[หน้าเว็บ] เวอร์ชัน ' + APP_VERSION, 'color:#3fb950;font-weight:bold');
 
 /* ===== อ้างอิง element ===== */
@@ -2753,6 +2753,41 @@ async function findMatchesWithRetry_(keyword) {
   return last;                                 // ลองครบแล้วยังว่างจริง = ไม่มีข้อมูล
 }
 
+/**
+ * ค้นจากหน้าค้นหา (ยังไม่ได้เปิดไฟล์): อยู่หน้าเดิม แสดงผลแยกเป็นกลุ่มตามแท็บ
+ * แต่ละกลุ่มมีแถบ "โฟลเดอร์ › ไฟล์ › แท็บ" กดแล้วไปเปิดโฟลเดอร์/ชีตนั้น
+ */
+async function searchHome_(keyword) {
+  keyword = (keyword || '').trim();
+  const box = document.getElementById('homeResults');
+  if (!box) return searchAcrossTabs_(keyword);
+  if (!keyword) { clearCrossResults_(); return; }
+  if (typeof supaFindMatches !== 'function') return searchAcrossTabs_(keyword);
+  const seq = ++crossTabSearchSeq_;
+  setGlobalSearchLoading_(true);
+  let matches = null;
+  try { matches = await findMatchesWithRetry_(keyword); } catch (err) { matches = null; }
+  setGlobalSearchLoading_(false);
+  if (seq !== crossTabSearchSeq_) return;
+  if (!matches) { showInfoToast_('ค้นหาไม่สำเร็จ ลองใหม่อีกครั้ง'); return; }
+
+  const bookOrder = [];
+  (knownFolders || []).forEach(f => (f.books || []).forEach(b => bookOrder.push(b)));
+  const list = matches
+    .filter(m => !bookOrder.length || bookOrder.indexOf(m.book) !== -1)
+    .sort((x, y) => {
+      const bx = bookOrder.indexOf(x.book), by = bookOrder.indexOf(y.book);
+      return ((bx === -1 ? 999 : bx) - (by === -1 ? 999 : by)) || (y.n - x.n);
+    });
+  if (!list.length) {
+    clearCrossResults_();
+    box.hidden = false;
+    box.innerHTML = '<p class="cross-results__title">ไม่พบข้อมูลที่ตรงกับ "' + escapeHtml(keyword) + '" ในทุกไฟล์</p>';
+    return;
+  }
+  await renderCrossResults_(keyword, list, null, box);
+}
+
 let crossTabSearchSeq_ = 0;
 async function searchAcrossTabs_(keyword) {
   keyword = (keyword || '').trim();
@@ -2834,6 +2869,8 @@ function clearCrossResults_() {
   if (ml) { ml.hidden = true; ml.innerHTML = ''; }
   const box = document.getElementById('crossResults');
   if (box) { box.hidden = true; box.innerHTML = ''; }
+  const hb = document.getElementById('homeResults');
+  if (hb) { hb.hidden = true; hb.innerHTML = ''; }
   crossRenderSeq_++;
 }
 
@@ -2862,21 +2899,24 @@ function renderMainTableLabel_(others, main) {
 }
 
 let crossRenderSeq_ = 0;
-async function renderCrossResults_(keyword, others, main) {
-  const box = document.getElementById('crossResults');
+async function renderCrossResults_(keyword, others, main, targetBox) {
+  const isHome = !!targetBox;                       // ค้นจากหน้าค้นหา: แสดงทุกแท็บที่พบ ไม่เปิดไฟล์ใด
+  const box = targetBox || document.getElementById('crossResults');
   if (!box) return;
   const seq = ++crossRenderSeq_;
   box.innerHTML = '';
-  renderMainTableLabel_(others, main);
+  if (!isHome) renderMainTableLabel_(others, main);
   if (!others || !others.length || typeof supaTabView !== 'function') { box.hidden = true; return; }
   box.hidden = false;
 
   const title = document.createElement('p');
   title.className = 'cross-results__title';
-  title.textContent = 'พบข้อมูลนี้ในแท็บอื่นด้วย (' + others.length + ' แท็บ)';
+  title.textContent = isHome
+    ? 'พบ "' + keyword + '" ใน ' + others.length + ' แท็บ — กดชื่อแท็บเพื่อเปิดดูทั้งหมด'
+    : 'พบข้อมูลนี้ในแท็บอื่นด้วย (' + others.length + ' แท็บ)';
   box.appendChild(title);
 
-  for (const m of others.slice(0, 8)) {
+  for (const m of others.slice(0, isHome ? 12 : 8)) {
     if (seq !== crossRenderSeq_) return;
     const sec = document.createElement('section');
     sec.className = 'cross-results__section';
@@ -3021,7 +3061,7 @@ function setGlobalSearchLoading_(on) {
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const kw = gi.value.trim();
-    if (kw) searchAcrossTabs_(kw);
+    if (kw) searchHome_(kw);
   });
 })();
 

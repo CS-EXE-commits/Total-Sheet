@@ -3781,3 +3781,9 @@ body:not([data-game-logo="1"]) #folderLogo { display: none !important; }
 /* ลิงก์ที่แทรกในข้อความยาวของหน้ารายละเอียดเคส */
 .case-fields .inline-link { color: var(--color-accent); text-decoration: underline; word-break: break-all; }
 .case-fields .inline-link:hover { opacity: .8; }
+
+/* ผลค้นหาที่หน้าค้นหา: เต็มความกว้าง แยกกลุ่มตามแท็บ */
+.main__empty { align-items: stretch; }
+.main__empty .global-search { margin-left: auto; margin-right: auto; }
+.cross-results--home { width: 100%; max-width: 1200px; margin: 24px auto 40px; text-align: left; }
+.cross-results--home .cross-results__tab { margin: 0 auto; }
