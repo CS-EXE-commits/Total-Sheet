@@ -258,6 +258,70 @@ function supaLikePattern_(keyword) {
   return '*' + safe + '*';
 }
 
+
+/* ===== ค้นหาแบบใกล้เคียง =====
+ * - ค้นเป็นส่วนหนึ่งของข้อความได้ (พิมพ์ 8313 เจอ 0968898313)
+ * - ตัวเลขยอมให้มีขีด/เว้นวรรค/จุดคั่น (พิมพ์ 0968898313 เจอ 096-889-8313 หรือ 096 889 8313)
+ *   และเบอร์ที่ขึ้นต้นด้วย 0 ยอมให้ในชีทไม่มี 0 นำหน้า (ชีทมักตัด 0 ทิ้งเมื่อเก็บเป็นตัวเลข)
+ * - เลขไทย ๐-๙ ถือเป็นเลขเดียวกับ 0-9
+ * - หลายคำ (เว้นวรรค) = ต้องมีครบทุกคำ ไม่ว่าอยู่คอลัมน์ไหน ลำดับไหน
+ */
+function supaNormalizeKeyword_(keyword) {
+  return String(keyword || '')
+    .normalize('NFC')
+    .replace(/[​-‍﻿]/g, '')
+    .replace(/[๐-๙]/g, ch => String(ch.charCodeAt(0) - 0x0E50))
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function supaEscapeRegex_(text) {
+  return text.replace(/[\\.^$|?*+()[\]{}]/g, '\\$&');
+}
+
+function supaTokenRegex_(token) {
+  const digits = token.replace(/[^0-9]/g, '');
+  const onlyNumberLike = /^[0-9\-.()+]+$/.test(token);
+  if (onlyNumberLike && digits.length >= 2) {
+    let d = digits;
+    let prefix = '';
+    if (d.length >= 7 && d.charAt(0) === '0') { d = d.slice(1); prefix = '0?'; }
+    return prefix + d.split('').join('[^0-9a-z]?');
+  }
+  return supaEscapeRegex_(token);
+}
+
+/** ส่วนเงื่อนไขของคำค้นแบบใกล้เคียง (ต่อท้าย query ได้เลย) — ว่างถ้าไม่มีคำค้น */
+function supaSearchFuzzyQuery_(keyword) {
+  const norm = supaNormalizeKeyword_(keyword);
+  if (!norm) return '';
+  return norm.split(' ').slice(0, 6)
+    .map(t => '&search_text=imatch.' + encodeURIComponent(supaTokenRegex_(t)))
+    .join('');
+}
+
+/** เงื่อนไขแบบเดิม (ส่วนหนึ่งของข้อความ) ใช้สำรองถ้าฐานข้อมูลไม่รับ regex */
+function supaSearchPlainQuery_(keyword) {
+  const norm = supaNormalizeKeyword_(keyword);
+  if (!norm) return '';
+  return norm.split(' ').slice(0, 6)
+    .map(t => '&search_text=ilike.' + encodeURIComponent(supaLikePattern_(t)))
+    .join('');
+}
+
+/** ยิงคำขอค้นหา: ลองแบบใกล้เคียงก่อน ถ้าฐานข้อมูลปฏิเสธ (400) ถอยไปแบบเดิมอัตโนมัติ */
+async function supaSelectSearch_(basePath, keyword, tail) {
+  try {
+    return await supaSelect_(basePath + supaSearchFuzzyQuery_(keyword) + (tail || ''));
+  } catch (err) {
+    if (/\b400\b|imatch|operator|regex|syntax/i.test(String(err && err.message))) {
+      return await supaSelect_(basePath + supaSearchPlainQuery_(keyword) + (tail || ''));
+    }
+    throw err;
+  }
+}
+
 /* ===== อ่านโครงสร้างแท็บ ===== */
 
 // โครงสร้างแท็บ (หัวตาราง ตำแหน่งคอลัมน์สถานะ) เปลี่ยนน้อยมาก จำไว้ได้ทั้งรอบการใช้งาน
@@ -457,7 +521,7 @@ async function supaTabView(params) {
     // ค้นแบบไม่สนตัวพิมพ์เล็กใหญ่ จากคอลัมน์ search_text ที่รวมทุกช่องไว้แล้วตอนซิงก์
     // คอลัมน์นี้มีดัชนี pg_trgm รองรับ จึงค้นคำที่อยู่กลางข้อความได้เร็ว
     // (ภาษาไทยไม่มีการเว้นวรรคระหว่างคำ จึงใช้ full-text search แบบตัดคำไม่ได้)
-    query += '&search_text=ilike.' + encodeURIComponent(supaLikePattern_(keyword));
+    query += '&__SEARCH__';
   }
   if (status) {
     if (status === NO_STATUS_LABEL_CLIENT) {
@@ -476,7 +540,14 @@ async function supaTabView(params) {
 
   // count=exact ทำให้ฐานข้อมูลนับยอดรวมของ "ทุกแถวที่ตรงเงื่อนไข" มาให้ในหัวข้อตอบกลับ
   // หน้าเว็บต้องใช้ตัวเลขนี้คำนวณจำนวนหน้า จะนับจากแถวที่ส่งมาไม่ได้ เพราะส่งมาแค่หน้าเดียว
-  const res = await supaSelect_(query, { Prefer: 'count=exact' });
+  let res;
+  try {
+    res = await supaSelect_(query.replace('&__SEARCH__', supaSearchFuzzyQuery_(keyword)), { Prefer: 'count=exact' });
+  } catch (err) {
+    if (keyword && /\b400\b|imatch|operator|regex|syntax/i.test(String(err && err.message))) {
+      res = await supaSelect_(query.replace('&__SEARCH__', supaSearchPlainQuery_(keyword)), { Prefer: 'count=exact' });
+    } else throw err;
+  }
   const rows = await res.json();
   const total = supaParseContentRange_(res.headers.get('content-range'), rows.length, offset);
   supaLastCall_.count = Array.isArray(rows) ? rows.length : -1;
@@ -934,11 +1005,8 @@ async function supaLastSyncAt() {
  * คืนรายชื่อแท็บที่มีผลลัพธ์ (ไม่ซ้ำ)
  */
 async function supaFindTabsWithKeyword(book, keyword) {
-  const q = '/sheet_rows?select=sheet' +
-    '&book=eq.' + encodeURIComponent(book) +
-    '&search_text=ilike.' + encodeURIComponent(supaLikePattern_(keyword)) +
-    '&limit=2000';
-  const res = await supaSelect_(q);
+  const res = await supaSelectSearch_('/sheet_rows?select=sheet' +
+    '&book=eq.' + encodeURIComponent(book), keyword, '&limit=2000');
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const rows = await res.json();
   const seen = [];
@@ -952,10 +1020,7 @@ async function supaFindTabsWithKeyword(book, keyword) {
  * คืน [{ book, sheet, n }] n = จำนวนแถวที่พบในแท็บนั้น (นับจากแถวที่ดึงมาได้ไม่เกิน 3,000 แถว)
  */
 async function supaFindMatches(keyword) {
-  const q = '/sheet_rows?select=book,sheet' +
-    '&search_text=ilike.' + encodeURIComponent(supaLikePattern_(keyword)) +
-    '&limit=3000';
-  const res = await supaSelect_(q);
+  const res = await supaSelectSearch_('/sheet_rows?select=book,sheet', keyword, '&limit=3000');
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const rows = await res.json();
   const map = {};
