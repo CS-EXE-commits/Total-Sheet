@@ -3,7 +3,7 @@
  * มีไว้ให้ดูใน Console ได้ทันทีว่าเบราว์เซอร์กำลังรันโค้ดชุดไหน
  * เคยเสียเวลาไล่บั๊กที่แก้ไปแล้วหลายรอบ เพราะเบราว์เซอร์ผู้ใช้ยังรันไฟล์เก่าที่จำไว้
  */
-const APP_VERSION = '20261210-1530';
+const APP_VERSION = '20261210-1630';
 console.log('%c[หน้าเว็บ] เวอร์ชัน ' + APP_VERSION, 'color:#3fb950;font-weight:bold');
 
 /* ===== อ้างอิง element ===== */
@@ -3647,6 +3647,10 @@ function isMultiExeIdTarget_(book, sheet) {
   return (book || '').trim() === 'พิจารณาปลด 2026' && (sheet || '').trim() === 'ชีทพิจารณาปลด';
 }
 
+function isMergeDownHeader_(name) {
+  return isTicketColumn(name) || /note\s*cs/i.test((name || '').toString());
+}
+
 function buildMultiExeIdInput_(header) {
   const ta = document.createElement('textarea');
   ta.rows = 1;
@@ -3681,7 +3685,9 @@ function renderAddFields(headers, book, sheet) {
     const multiTarget = isMultiExeIdTarget_(book, sheet);
     const inputEl = isExeIdHeader_(header.name) && multiTarget ? buildMultiExeIdInput_(header) : buildFieldInput(header);
     // ชีทพิจารณาปลด: ทุกช่องข้อความ Shift+Enter ขึ้นบรรทัดใหม่ = ลงแถวถัดไปในชีท
-    if (multiTarget && inputEl.tagName === 'TEXTAREA') inputEl.dataset.multiRow = '1';
+    // Ticket และ ไอดีอื่นๆที่เกี่ยวข้อง / Note Cs: ใส่แถวแรกแถวเดียว แล้วผสานเซลล์ลงมาเท่าจำนวนแถว EXE ID
+    if (multiTarget && isMergeDownHeader_(header.name)) inputEl.dataset.mergeDown = '1';
+    else if (multiTarget && inputEl.tagName === 'TEXTAREA') inputEl.dataset.multiRow = '1';
     wrap.appendChild(inputEl);
     addFields.appendChild(wrap);
   });
@@ -4095,6 +4101,7 @@ addSubmitButton.addEventListener('click', async () => {
 
   // ช่อง EXE ID แบบหลายบรรทัด (เฉพาะชีทพิจารณาปลด): แต่ละไอดี = 1 แถว ข้อมูลช่องอื่นใช้ค่าเดียวกัน
   const multiEls = Array.from(addFields.querySelectorAll('textarea[data-multi-row="1"]'));
+  const mergeDownHeaders = Array.from(addFields.querySelectorAll('[data-merge-down="1"]')).map(el => el.dataset.header);
   let multiCols = null;
   let dataList = [data];
   if (multiEls.length) {
@@ -4114,6 +4121,8 @@ addSubmitButton.addEventListener('click', async () => {
     for (let r = 0; r < n; r++) {
       const row = Object.assign({}, data);
       multiCols.forEach(c => { row[c.header] = c.lines.length === 1 ? c.lines[0] : (c.lines[r] || ''); });
+      // ช่องที่ผสานลงมา: มีค่าเฉพาะแถวแรก แถวอื่นว่าง (ผสานเซลล์หลังบันทึกเสร็จ)
+      if (r > 0) mergeDownHeaders.forEach(h => { row[h] = ''; });
       dataList.push(row);
     }
   }
@@ -4153,10 +4162,33 @@ addSubmitButton.addEventListener('click', async () => {
       }
     }
 
+    // ผสานเซลล์ Ticket / Note Cs ลงมาเท่าจำนวนแถวที่เพิ่ม (เฉพาะแถวที่เรียงต่อกันจริง)
+    let mergeNote = '';
+    if (savedRows.length > 1 && mergeDownHeaders.length) {
+      const nums = savedRows.map(x => parseInt(x, 10));
+      const consecutive = nums.every((x, k) => k === 0 || x === nums[k - 1] + 1);
+      if (!consecutive) {
+        mergeNote = ' แต่ไม่ได้ผสานเซลล์ เพราะแถวที่บันทึกไม่เรียงต่อกัน';
+      } else {
+        try {
+          setAddStatus('กำลังผสานเซลล์...', null);
+          const mr = await jsonpRequest(apiUrl({
+            action: 'mergeRows', book: book, sheet: sheetName, from: nums[0], to: nums[nums.length - 1],
+            cols: JSON.stringify(mergeDownHeaders), confirm: ''
+          }));
+          if (!mr || !mr.ok) mergeNote = ' แต่ผสานเซลล์ไม่สำเร็จ' + (mr && mr.needConfirm ? ' (พบข้อมูลในเซลล์ที่จะผสาน)' : '');
+          else mergeNote = ' และผสานเซลล์ ' + mergeDownHeaders.join(', ') + ' แล้ว';
+        } catch (e) {
+          mergeNote = ' แต่ผสานเซลล์ไม่สำเร็จ: ' + e.message;
+        }
+      }
+    }
+
     let statusMessage = savedRows.length > 1
       ? `✓ บันทึกข้อมูลสำเร็จ ${savedRows.length} แถว (แถวที่ ${savedRows[0]}–${savedRows[savedRows.length - 1]})`
       : `✓ บันทึกข้อมูลสำเร็จเรียบร้อยแล้ว (แถวที่ ${savedRows[0]})`;
     if (wantColor) statusMessage += colorFailed ? ' แต่ปรับสีแถวไม่สำเร็จบางแถว' : ' ปรับสีแถวแล้ว';
+    statusMessage += mergeNote;
 
     // บันทึกเสร็จแล้ว: ล้างฟอร์ม ปิดหน้าต่าง แล้วแจ้งผล
     addFields.querySelectorAll('input, select, textarea').forEach(el => { el.value = ''; });
@@ -4164,7 +4196,7 @@ addSubmitButton.addEventListener('click', async () => {
     setAddStatus('', null);
     addPanel.hidden = true;
     addToggle.setAttribute('aria-pressed', 'false');
-    showToast_(statusMessage + (book !== currentBook || sheetName !== selectedSheet ? ` (ไฟล์ ${book} › ${sheetName})` : ''), colorFailed ? 'error' : 'success');
+    showToast_(statusMessage + (book !== currentBook || sheetName !== selectedSheet ? ` (ไฟล์ ${book} › ${sheetName})` : ''), (colorFailed || /ไม่สำเร็จ|ไม่ได้ผสาน/.test(mergeNote)) ? 'error' : 'success');
     if (!currentBook) { workspace.hidden = true; mainEmpty.hidden = false; }
 
     if (book === currentBook && sheetName === selectedSheet) {
