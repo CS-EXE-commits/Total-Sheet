@@ -3,7 +3,7 @@
  * มีไว้ให้ดูใน Console ได้ทันทีว่าเบราว์เซอร์กำลังรันโค้ดชุดไหน
  * เคยเสียเวลาไล่บั๊กที่แก้ไปแล้วหลายรอบ เพราะเบราว์เซอร์ผู้ใช้ยังรันไฟล์เก่าที่จำไว้
  */
-const APP_VERSION = '20261210-1400';
+const APP_VERSION = '20261210-1530';
 console.log('%c[หน้าเว็บ] เวอร์ชัน ' + APP_VERSION, 'color:#3fb950;font-weight:bold');
 
 /* ===== อ้างอิง element ===== */
@@ -3654,8 +3654,8 @@ function buildMultiExeIdInput_(header) {
   ta.id = 'field-' + header.name;
   ta.dataset.header = header.name;
   ta.dataset.multiExe = '1';
-  ta.placeholder = 'กด Shift+Enter เพื่อเพิ่ม EXE ID บรรทัดถัดไป (แต่ละบรรทัดจะบันทึกเป็น 1 แถว)';
-  ta.title = 'กด Shift+Enter เพื่อเพิ่ม EXE ID บรรทัดถัดไป — แต่ละบรรทัดจะบันทึกเป็น 1 แถวในชีท';
+  ta.dataset.multiRow = '1';
+  ta.placeholder = '';
   const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
   ta.addEventListener('input', grow);
   ta.addEventListener('focus', grow);
@@ -3678,7 +3678,11 @@ function renderAddFields(headers, book, sheet) {
     label.textContent = header.name;
     label.setAttribute('for', `field-${header.name}`);
     wrap.appendChild(label);
-    wrap.appendChild(isExeIdHeader_(header.name) && isMultiExeIdTarget_(book, sheet) ? buildMultiExeIdInput_(header) : buildFieldInput(header));
+    const multiTarget = isMultiExeIdTarget_(book, sheet);
+    const inputEl = isExeIdHeader_(header.name) && multiTarget ? buildMultiExeIdInput_(header) : buildFieldInput(header);
+    // ชีทพิจารณาปลด: ทุกช่องข้อความ Shift+Enter ขึ้นบรรทัดใหม่ = ลงแถวถัดไปในชีท
+    if (multiTarget && inputEl.tagName === 'TEXTAREA') inputEl.dataset.multiRow = '1';
+    wrap.appendChild(inputEl);
     addFields.appendChild(wrap);
   });
 }
@@ -4090,19 +4094,30 @@ addSubmitButton.addEventListener('click', async () => {
   setAddStatus('กำลังบันทึก...', null);
 
   // ช่อง EXE ID แบบหลายบรรทัด (เฉพาะชีทพิจารณาปลด): แต่ละไอดี = 1 แถว ข้อมูลช่องอื่นใช้ค่าเดียวกัน
-  const multiEl = addFields.querySelector('textarea[data-multi-exe="1"]');
-  let exeIds = null;
-  if (multiEl) {
-    exeIds = Array.from(new Set((multiEl.value || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean)));
-    if (exeIds.length > 50) {
-      setAddStatus('เพิ่มได้ครั้งละไม่เกิน 50 EXE ID (ตอนนี้มี ' + exeIds.length + ' ไอดี)', 'error');
+  const multiEls = Array.from(addFields.querySelectorAll('textarea[data-multi-row="1"]'));
+  let multiCols = null;
+  let dataList = [data];
+  if (multiEls.length) {
+    multiCols = multiEls.map(el => {
+      const lines = (el.value || '').split(/\r?\n/).map(x => x.trim());
+      while (lines.length && !lines[lines.length - 1]) lines.pop();
+      return { el: el, header: el.dataset.header, lines: lines };
+    });
+    const n = Math.max(1, ...multiCols.map(c => c.lines.length));
+    if (n > 50) {
+      setAddStatus('เพิ่มได้ครั้งละไม่เกิน 50 แถว (ตอนนี้มี ' + n + ' แถว)', 'error');
       addSubmitButton.disabled = false;
       return;
     }
+    // บรรทัดที่ i ของทุกช่อง = แถวที่ i / ช่องที่มีบรรทัดเดียวใช้ค่าเดียวกันทุกแถว
+    dataList = [];
+    for (let r = 0; r < n; r++) {
+      const row = Object.assign({}, data);
+      multiCols.forEach(c => { row[c.header] = c.lines.length === 1 ? c.lines[0] : (c.lines[r] || ''); });
+      dataList.push(row);
+    }
   }
-  const dataList = exeIds && exeIds.length > 1
-    ? exeIds.map(id => Object.assign({}, data, { [multiEl.dataset.header]: id }))
-    : [exeIds && exeIds.length === 1 ? Object.assign({}, data, { [multiEl.dataset.header]: exeIds[0] }) : data];
+  const exeCol = multiCols ? multiCols.find(c => isExeIdHeader_(c.header)) : null;
 
   const savedRows = [];
   let colorFailed = false;
@@ -4119,8 +4134,8 @@ addSubmitButton.addEventListener('click', async () => {
       } catch (err) {
         if (savedRows.length) {
           // บันทึกไปแล้วบางส่วน: เหลือเฉพาะไอดีที่ยังไม่ได้บันทึกในช่อง กันกดบันทึกซ้ำแล้วซ้ำแถว
-          if (multiEl) multiEl.value = exeIds.slice(i).join('\n');
-          err.message = 'บันทึกสำเร็จแล้ว ' + savedRows.length + ' แถว (แถวที่ ' + savedRows.join(', ') + ') แต่หยุดที่ไอดี "' + (exeIds ? exeIds[i] : '') + '": ' + err.message;
+          if (multiCols) multiCols.forEach(c => { if (c.lines.length > 1) c.el.value = c.lines.slice(i).join('\n'); });
+          err.message = 'บันทึกสำเร็จแล้ว ' + savedRows.length + ' แถว (แถวที่ ' + savedRows.join(', ') + ') แต่หยุดที่แถวลำดับที่ ' + (i + 1) + (exeCol && exeCol.lines[i] ? ' (EXE ID "' + exeCol.lines[i] + '")' : '') + ': ' + err.message;
         }
         throw err;
       }
