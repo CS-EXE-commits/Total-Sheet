@@ -3,7 +3,7 @@
  * มีไว้ให้ดูใน Console ได้ทันทีว่าเบราว์เซอร์กำลังรันโค้ดชุดไหน
  * เคยเสียเวลาไล่บั๊กที่แก้ไปแล้วหลายรอบ เพราะเบราว์เซอร์ผู้ใช้ยังรันไฟล์เก่าที่จำไว้
  */
-const APP_VERSION = '20261209-1500';
+const APP_VERSION = '20261210-1230';
 console.log('%c[หน้าเว็บ] เวอร์ชัน ' + APP_VERSION, 'color:#3fb950;font-weight:bold');
 
 /* ===== อ้างอิง element ===== */
@@ -3431,10 +3431,36 @@ function addFormHasUnsavedInput_() {
  * ถามก่อนทิ้งข้อมูลที่กรอกค้างไว้ในฟอร์มเพิ่มข้อมูล
  * @return {boolean} true = ไปต่อได้ (ไม่มีข้อมูลค้าง หรือผู้ใช้ยืนยันว่าทิ้งได้)
  */
+let addLeaveBypass_ = false; // ผู้ใช้ยืนยันออกจากหน้าเพิ่มข้อมูลแล้ว (กันถามซ้ำสองรอบ)
 function confirmDiscardAddForm_() {
+  if (addLeaveBypass_) return true;
   if (!addFormHasUnsavedInput_()) return true;
   return confirm('คุณกรอกข้อมูลในฟอร์ม "เพิ่มข้อมูล" ค้างไว้แต่ยังไม่ได้บันทึก\n\nถ้าไปต่อ ข้อมูลที่กรอกไว้จะหายทั้งหมด ต้องการไปต่อหรือไม่?');
 }
+
+
+/**
+ * กรอกข้อมูลค้างในหน้า "เพิ่มข้อมูล" แล้วกดเมนูอื่นทางซ้าย (ค้นหาข้อมูล, เคสรอตรวจสอบ, ประวัติ,
+ * โฟลเดอร์/ไฟล์ ฯลฯ) → ถามก่อนว่าจะออกจากหน้านี้หรือไม่ ถ้าตอบ "ออก" ค่อยไปต่อตามที่กด
+ */
+document.addEventListener('click', async (e) => {
+  if (addLeaveBypass_) return;
+  const t = e.target && e.target.closest ? e.target.closest('.side-nav__item, .folder__file, .folder__add, #createBookToggle, #bookTrashToggle') : null;
+  if (!t || t.id === 'navAdd' || e.target.closest('.folder__act')) return;
+  if (!addFormHasUnsavedInput_()) return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.stopImmediatePropagation();
+  const leave = await showConfirm_('คุณกรอกข้อมูลในหน้า "เพิ่มข้อมูล" ไว้แต่ยังไม่ได้บันทึก\n\nถ้าออกจากหน้านี้ ข้อมูลที่กรอกไว้จะหายทั้งหมด ต้องการออกจากหน้านี้หรือไม่?', 'ออกจากหน้านี้', 'อยู่ต่อ');
+  if (!leave) return;
+  addLeaveBypass_ = true;
+  try { t.click(); } finally { setTimeout(() => { addLeaveBypass_ = false; }, 400); }
+}, true);
+
+// ปิด/รีเฟรชหน้าเว็บทั้งที่กรอกค้างอยู่ → ให้เบราว์เซอร์เตือน
+window.addEventListener('beforeunload', (e) => {
+  if (addFormHasUnsavedInput_()) { e.preventDefault(); e.returnValue = ''; }
+});
 
 function resetPanels() {
   addPanel.hidden = true;
@@ -3616,7 +3642,9 @@ function isHiddenFormField_(name, book, sheet) {
   return list.some(x => x.toLowerCase() === n);
 }
 
+let addFormHeaders_ = [];
 function renderAddFields(headers, book, sheet) {
+  addFormHeaders_ = headers.filter(h => !isHiddenFormField_(h.name, book, sheet));
   addFields.innerHTML = '';
   headers.filter(h => !isHiddenFormField_(h.name, book, sheet)).forEach(header => {
     const wrap = document.createElement('div');
@@ -3636,7 +3664,8 @@ function buildFieldInput(header, idPrefix) {
   const isTimeColumn = !isDateColumn && isTimeHeader_(header.name);
   const isDateTimeColumn = isDateColumn && isDateTimeHeader_(header.name);
 
-  if (header.options && header.options.length > 0) {
+  // คอลัมน์ Ticket เป็นช่องกรอกข้อความ/ลิงก์ปกติเสมอ (ในชีทบางแท็บตั้งเป็นรายการให้เลือก ซึ่งไม่เหมาะกับเลข/ลิงก์ Ticket)
+  if (header.options && header.options.length > 0 && !isTicketColumn(header.name)) {
     const select = document.createElement('select');
     select.id = `${prefix}${header.name}`;
     select.dataset.header = header.name;
@@ -4078,6 +4107,85 @@ function setAddStatus(message, type) {
   addStatus.textContent = message;
   addStatus.className = 'add-panel__status' + (type ? ` add-panel__status--${type}` : '');
 }
+
+
+/* ===== ผสานเซลล์แถวต่อเนื่อง (ปุ่มที่หน้าเพิ่มข้อมูล) ===== */
+(function setupMergeCells_() {
+  const btn = document.getElementById('addMergeButton');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    if (!addTarget.book || !addTarget.sheet || !addFormHeaders_.length) {
+      showInfoToast_('เลือกไฟล์และแท็บก่อน แล้วจึงผสานเซลล์ได้');
+      return;
+    }
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `<div class="modal-box merge-box" role="dialog" aria-modal="true">
+      <h2 class="modal-box__title">ผสานเซลล์</h2>
+      <p class="merge-box__sub"></p>
+      <div class="merge-box__rows">
+        <label>แถวเริ่มต้น<input type="number" min="2" id="mergeFrom" inputmode="numeric"></label>
+        <label>ถึงแถว<input type="number" min="2" id="mergeTo" inputmode="numeric"></label>
+      </div>
+      <p class="merge-box__label">คอลัมน์ที่ต้องการผสาน <button type="button" class="merge-box__all" id="mergeAll">เลือกทั้งหมด</button></p>
+      <div class="merge-box__cols" id="mergeCols"></div>
+      <p class="merge-box__hint">ผสานแนวตั้งของแต่ละคอลัมน์แยกกัน เก็บเฉพาะค่าของแถวแรกไว้ ผสานแล้วยกเลิกได้เองในชีทเท่านั้น</p>
+      <p class="merge-box__status" id="mergeStatus"></p>
+      <div class="confirm-box__actions">
+        <button type="button" class="toolbar__btn toolbar__btn--muted" id="mergeCancel">ยกเลิก</button>
+        <button type="button" class="toolbar__btn toolbar__btn--accent" id="mergeGo">ผสานเซลล์</button>
+      </div></div>`;
+    overlay.querySelector('.merge-box__sub').textContent = addTarget.book + ' › ' + addTarget.sheet;
+    const colsBox = overlay.querySelector('#mergeCols');
+    addFormHeaders_.forEach((h, i) => {
+      const l = document.createElement('label');
+      l.className = 'merge-box__col';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.value = h.name;
+      l.appendChild(cb);
+      l.appendChild(document.createTextNode(' ' + h.name));
+      colsBox.appendChild(l);
+    });
+    const close = () => overlay.remove();
+    const status = overlay.querySelector('#mergeStatus');
+    overlay.querySelector('#mergeCancel').addEventListener('click', close);
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+    overlay.querySelector('#mergeAll').addEventListener('click', () => {
+      const boxes = colsBox.querySelectorAll('input[type=checkbox]');
+      const all = Array.from(boxes).every(b => b.checked);
+      boxes.forEach(b => { b.checked = !all; });
+    });
+    const go = overlay.querySelector('#mergeGo');
+    go.addEventListener('click', async () => {
+      const from = parseInt(overlay.querySelector('#mergeFrom').value, 10);
+      const to = parseInt(overlay.querySelector('#mergeTo').value, 10);
+      const cols = Array.from(colsBox.querySelectorAll('input:checked')).map(b => b.value);
+      status.className = 'merge-box__status';
+      if (!from || !to || to <= from) { status.textContent = 'กรอกแถวเริ่มต้นและแถวสิ้นสุดให้ถูกต้อง (แถวสิ้นสุดต้องมากกว่าแถวเริ่มต้น)'; status.classList.add('merge-box__status--error'); return; }
+      if (!cols.length) { status.textContent = 'เลือกคอลัมน์ที่ต้องการผสานอย่างน้อย 1 คอลัมน์'; status.classList.add('merge-box__status--error'); return; }
+      go.disabled = true;
+      status.textContent = 'กำลังผสานเซลล์...';
+      const call = (confirm) => jsonpRequest(apiUrl({ action: 'mergeRows', book: addTarget.book, sheet: addTarget.sheet, from: from, to: to, cols: JSON.stringify(cols), confirm: confirm ? '1' : '' }));
+      try {
+        let r = await call(false);
+        if (r && r.needConfirm) {
+          const ok = await showConfirm_(r.message + '\n\nต้องการผสานต่อหรือไม่?', 'ผสานต่อ', 'ยกเลิก');
+          if (!ok) { status.textContent = ''; go.disabled = false; return; }
+          r = await call(true);
+        }
+        if (!r || !r.ok) throw new Error((r && (r.error || r.message)) || 'ผสานเซลล์ไม่สำเร็จ');
+        close();
+        showInfoToast_(r.message);
+      } catch (err) {
+        status.textContent = 'ผสานเซลล์ไม่สำเร็จ: ' + err.message;
+        status.classList.add('merge-box__status--error');
+        go.disabled = false;
+      }
+    });
+    document.body.appendChild(overlay);
+    overlay.querySelector('#mergeFrom').focus();
+  });
+})();
 
 /* ===== จัดการคอลัมน์ ===== */
 
