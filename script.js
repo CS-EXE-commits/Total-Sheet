@@ -3,7 +3,7 @@
  * มีไว้ให้ดูใน Console ได้ทันทีว่าเบราว์เซอร์กำลังรันโค้ดชุดไหน
  * เคยเสียเวลาไล่บั๊กที่แก้ไปแล้วหลายรอบ เพราะเบราว์เซอร์ผู้ใช้ยังรันไฟล์เก่าที่จำไว้
  */
-const APP_VERSION = '20261210-1300';
+const APP_VERSION = '20261210-1400';
 console.log('%c[หน้าเว็บ] เวอร์ชัน ' + APP_VERSION, 'color:#3fb950;font-weight:bold');
 
 /* ===== อ้างอิง element ===== */
@@ -3642,6 +3642,31 @@ function isHiddenFormField_(name, book, sheet) {
   return list.some(x => x.toLowerCase() === n);
 }
 
+/** เฉพาะ "พิจารณาปลด 2026 › ชีทพิจารณาปลด": ช่อง EXE ID ใส่ได้หลายไอดี (Shift+Enter ขึ้นบรรทัดใหม่) บันทึกไอดีละ 1 แถว */
+function isMultiExeIdTarget_(book, sheet) {
+  return (book || '').trim() === 'พิจารณาปลด 2026' && (sheet || '').trim() === 'ชีทพิจารณาปลด';
+}
+
+function buildMultiExeIdInput_(header) {
+  const ta = document.createElement('textarea');
+  ta.rows = 1;
+  ta.className = 'field-multiline';
+  ta.id = 'field-' + header.name;
+  ta.dataset.header = header.name;
+  ta.dataset.multiExe = '1';
+  ta.placeholder = 'กด Shift+Enter เพื่อเพิ่ม EXE ID บรรทัดถัดไป (แต่ละบรรทัดจะบันทึกเป็น 1 แถว)';
+  ta.title = 'กด Shift+Enter เพื่อเพิ่ม EXE ID บรรทัดถัดไป — แต่ละบรรทัดจะบันทึกเป็น 1 แถวในชีท';
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
+  ta.addEventListener('input', grow);
+  ta.addEventListener('focus', grow);
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) e.preventDefault();
+  });
+  restrictToEnglish_(ta);
+  requestAnimationFrame(grow);
+  return ta;
+}
+
 let addFormHeaders_ = [];
 function renderAddFields(headers, book, sheet) {
   addFormHeaders_ = headers.filter(h => !isHiddenFormField_(h.name, book, sheet));
@@ -3653,7 +3678,7 @@ function renderAddFields(headers, book, sheet) {
     label.textContent = header.name;
     label.setAttribute('for', `field-${header.name}`);
     wrap.appendChild(label);
-    wrap.appendChild(buildFieldInput(header));
+    wrap.appendChild(isExeIdHeader_(header.name) && isMultiExeIdTarget_(book, sheet) ? buildMultiExeIdInput_(header) : buildFieldInput(header));
     addFields.appendChild(wrap);
   });
 }
@@ -3745,12 +3770,12 @@ function restrictToEnglish_(inputEl) {
   let warnTimer = null;
   inputEl.addEventListener('input', () => {
     const before = inputEl.value;
-    const after = before.replace(/[^\x20-\x7E]/g, ''); // อนุญาตเฉพาะตัวอักษรที่พิมพ์ได้บนแป้นภาษาอังกฤษ
+    const after = before.replace(inputEl.tagName === 'TEXTAREA' ? /[^\x20-\x7E\n]/g : /[^\x20-\x7E]/g, ''); // อนุญาตเฉพาะตัวอักษรที่พิมพ์ได้บนแป้นภาษาอังกฤษ
     if (after === before) return;
 
     // ตัดออกแล้วให้เคอร์เซอร์อยู่ตำแหน่งเดิม ไม่เด้งไปท้ายข้อความ
     const caret = inputEl.selectionStart || after.length;
-    const removedBeforeCaret = before.slice(0, caret).length - before.slice(0, caret).replace(/[^\x20-\x7E]/g, '').length;
+    const removedBeforeCaret = before.slice(0, caret).length - before.slice(0, caret).replace(inputEl.tagName === 'TEXTAREA' ? /[^\x20-\x7E\n]/g : /[^\x20-\x7E]/g, '').length;
     inputEl.value = after;
     const pos = Math.max(0, caret - removedBeforeCaret);
     try { inputEl.setSelectionRange(pos, pos); } catch (e) { /* บางชนิดช่องไม่รองรับ ไม่เป็นไร */ }
@@ -4064,25 +4089,59 @@ addSubmitButton.addEventListener('click', async () => {
   addSubmitButton.disabled = true;
   setAddStatus('กำลังบันทึก...', null);
 
-  try {
-    const result = await jsonpRequest(apiUrl({
-      action: 'add', book: book, sheet: sheetName, data: JSON.stringify(data),
-      bg: bg || '', font: font || ''   // ปรับสีในคำขอเดียวกัน
-    }));
-    if (!result.ok) throw new Error(result.error || 'บันทึกไม่สำเร็จ');
-    if (result.row) addedRows_[book + '|' + sheetName] = parseInt(result.row, 10) || 0;
-
-    let statusMessage = `✓ บันทึกข้อมูลสำเร็จเรียบร้อยแล้ว (แถวที่ ${result.row})`;
-    let colorFailed = false;
-    if (wantColor && result.row) {
-      let colored = result.colored;
-      if (typeof colored !== 'boolean') {
-        setAddStatus('กำลังปรับสีแถว...', null);
-        colored = await applyRowColor_(sheetName, result.row, bg, font, book);
-      }
-      colorFailed = !colored;
-      statusMessage += colored ? ' ปรับสีแถวแล้ว' : ' แต่ปรับสีแถวไม่สำเร็จ';
+  // ช่อง EXE ID แบบหลายบรรทัด (เฉพาะชีทพิจารณาปลด): แต่ละไอดี = 1 แถว ข้อมูลช่องอื่นใช้ค่าเดียวกัน
+  const multiEl = addFields.querySelector('textarea[data-multi-exe="1"]');
+  let exeIds = null;
+  if (multiEl) {
+    exeIds = Array.from(new Set((multiEl.value || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean)));
+    if (exeIds.length > 50) {
+      setAddStatus('เพิ่มได้ครั้งละไม่เกิน 50 EXE ID (ตอนนี้มี ' + exeIds.length + ' ไอดี)', 'error');
+      addSubmitButton.disabled = false;
+      return;
     }
+  }
+  const dataList = exeIds && exeIds.length > 1
+    ? exeIds.map(id => Object.assign({}, data, { [multiEl.dataset.header]: id }))
+    : [exeIds && exeIds.length === 1 ? Object.assign({}, data, { [multiEl.dataset.header]: exeIds[0] }) : data];
+
+  const savedRows = [];
+  let colorFailed = false;
+  try {
+    for (let i = 0; i < dataList.length; i++) {
+      if (dataList.length > 1) setAddStatus('กำลังบันทึก ' + (i + 1) + '/' + dataList.length + '...', null);
+      let result;
+      try {
+        result = await jsonpRequest(apiUrl({
+          action: 'add', book: book, sheet: sheetName, data: JSON.stringify(dataList[i]),
+          bg: bg || '', font: font || ''   // ปรับสีในคำขอเดียวกัน
+        }));
+        if (!result.ok) throw new Error(result.error || 'บันทึกไม่สำเร็จ');
+      } catch (err) {
+        if (savedRows.length) {
+          // บันทึกไปแล้วบางส่วน: เหลือเฉพาะไอดีที่ยังไม่ได้บันทึกในช่อง กันกดบันทึกซ้ำแล้วซ้ำแถว
+          if (multiEl) multiEl.value = exeIds.slice(i).join('\n');
+          err.message = 'บันทึกสำเร็จแล้ว ' + savedRows.length + ' แถว (แถวที่ ' + savedRows.join(', ') + ') แต่หยุดที่ไอดี "' + (exeIds ? exeIds[i] : '') + '": ' + err.message;
+        }
+        throw err;
+      }
+      if (result.row) {
+        savedRows.push(result.row);
+        addedRows_[book + '|' + sheetName] = parseInt(result.row, 10) || 0;
+      }
+      if (wantColor && result.row) {
+        let colored = result.colored;
+        if (typeof colored !== 'boolean') {
+          setAddStatus('กำลังปรับสีแถว...', null);
+          colored = await applyRowColor_(sheetName, result.row, bg, font, book);
+        }
+        if (!colored) colorFailed = true;
+      }
+    }
+
+    let statusMessage = savedRows.length > 1
+      ? `✓ บันทึกข้อมูลสำเร็จ ${savedRows.length} แถว (แถวที่ ${savedRows[0]}–${savedRows[savedRows.length - 1]})`
+      : `✓ บันทึกข้อมูลสำเร็จเรียบร้อยแล้ว (แถวที่ ${savedRows[0]})`;
+    if (wantColor) statusMessage += colorFailed ? ' แต่ปรับสีแถวไม่สำเร็จบางแถว' : ' ปรับสีแถวแล้ว';
 
     // บันทึกเสร็จแล้ว: ล้างฟอร์ม ปิดหน้าต่าง แล้วแจ้งผล
     addFields.querySelectorAll('input, select, textarea').forEach(el => { el.value = ''; });
