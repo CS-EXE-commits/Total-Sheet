@@ -3443,7 +3443,7 @@ input.datetime-field {
 .view--add .add-panel { max-width: 920px; margin: 0; }
 
 /* จัดทุกหน้าที่แยกออกมา (เพิ่มข้อมูล / เคสเข้าใหม่ / เคสรอตรวจสอบ / รายงาน) ให้อยู่กึ่งกลาง */
-.layout > .view { width: 100%; max-width: 960px; margin-left: auto; }
+.layout > .view { width: 100%; max-width: 960px; margin-left: auto; margin-right: auto; }
 .view__head { align-items: center; text-align: center; }
 .view--today .view__grid, .view--pending .view__grid { grid-template-columns: minmax(0, 1fr); }
 .view--reports .sidebar-dashboard { max-width: none; width: 100%; }
@@ -3803,3 +3803,7 @@ body:not([data-game-logo="1"]) #folderLogo { display: none !important; }
 .merge-box__hint { margin: 0; font-size: 12px; color: var(--color-text-muted); }
 .merge-box__status { margin: 0; min-height: 18px; font-size: 13px; color: var(--color-text-muted); }
 .merge-box__status--error { color: #f87171; }
+
+/* ปุ่มผสานเซลล์: อยู่ใต้ฟังก์ชันเปลี่ยนสี ชิดซ้าย */
+.add-panel__tools { display: flex; justify-content: flex-start; margin-top: 10px; }
+.add-panel--empty .add-panel__tools { display: none; }

@@ -3,7 +3,7 @@
  * มีไว้ให้ดูใน Console ได้ทันทีว่าเบราว์เซอร์กำลังรันโค้ดชุดไหน
  * เคยเสียเวลาไล่บั๊กที่แก้ไปแล้วหลายรอบ เพราะเบราว์เซอร์ผู้ใช้ยังรันไฟล์เก่าที่จำไว้
  */
-const APP_VERSION = '20261210-1230';
+const APP_VERSION = '20261210-1300';
 console.log('%c[หน้าเว็บ] เวอร์ชัน ' + APP_VERSION, 'color:#3fb950;font-weight:bold');
 
 /* ===== อ้างอิง element ===== */
@@ -4070,6 +4070,7 @@ addSubmitButton.addEventListener('click', async () => {
       bg: bg || '', font: font || ''   // ปรับสีในคำขอเดียวกัน
     }));
     if (!result.ok) throw new Error(result.error || 'บันทึกไม่สำเร็จ');
+    if (result.row) addedRows_[book + '|' + sheetName] = parseInt(result.row, 10) || 0;
 
     let statusMessage = `✓ บันทึกข้อมูลสำเร็จเรียบร้อยแล้ว (แถวที่ ${result.row})`;
     let colorFailed = false;
@@ -4110,6 +4111,22 @@ function setAddStatus(message, type) {
 
 
 /* ===== ผสานเซลล์แถวต่อเนื่อง (ปุ่มที่หน้าเพิ่มข้อมูล) ===== */
+const addedRows_ = {}; // แถวล่าสุดที่เพิ่มผ่านหน้านี้ในรอบการใช้งาน (ใช้เติมช่อง "แถวเริ่มต้น" ของผสานเซลล์)
+
+/** แถวล่าสุดของแท็บ: เอาค่ามากสุดระหว่างแถวสุดท้ายในฐานข้อมูล กับแถวที่เพิ่งเพิ่มผ่านหน้านี้ */
+async function latestRowOfSheet_(book, sheet) {
+  let last = addedRows_[book + '|' + sheet] || 0;
+  try {
+    if (typeof supaSelect_ === 'function') {
+      const res = await supaSelect_('/sheet_rows?select=row_index&book=eq.' + encodeURIComponent(book) +
+        '&sheet=eq.' + encodeURIComponent(sheet) + '&order=row_index.desc&limit=1');
+      const rows = await res.json();
+      if (rows && rows[0] && rows[0].row_index > last) last = rows[0].row_index;
+    }
+  } catch (e) { /* ใช้ค่าที่รู้อยู่ */ }
+  return last;
+}
+
 (function setupMergeCells_() {
   const btn = document.getElementById('addMergeButton');
   if (!btn) return;
@@ -4183,7 +4200,12 @@ function setAddStatus(message, type) {
       }
     });
     document.body.appendChild(overlay);
-    overlay.querySelector('#mergeFrom').focus();
+    const fromInput = overlay.querySelector('#mergeFrom');
+    fromInput.focus();
+    // เติม "แถวเริ่มต้น" เป็นแถวล่าสุดที่เพิ่มข้อมูลไว้ในแท็บนี้ (แก้ได้)
+    latestRowOfSheet_(addTarget.book, addTarget.sheet).then(n => {
+      if (n && !fromInput.value) { fromInput.value = n; overlay.querySelector('#mergeTo').focus(); }
+    });
   });
 })();
 
