@@ -3807,3 +3807,20 @@ body:not([data-game-logo="1"]) #folderLogo { display: none !important; }
 /* ปุ่มผสานเซลล์: อยู่ใต้ฟังก์ชันเปลี่ยนสี ชิดซ้าย */
 .add-panel__tools { display: flex; justify-content: flex-start; margin-top: 10px; }
 .add-panel--empty .add-panel__tools { display: none; }
+
+
+/* ประวัติการแก้ไข: คลิกรายการเพื่อดูรายละเอียดเคสของแถวนั้น */
+.report-log-row--clickable { cursor: pointer; transition: border-color .15s, background .15s, transform .15s; }
+.report-log-row--clickable:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-bg);
+  transform: translateX(4px);
+}
+.report-log-row--wave { animation: logRowWave .5s cubic-bezier(.2, 1.3, .4, 1); }
+@keyframes logRowWave {
+  0%   { transform: translateX(0) scale(1); }
+  35%  { transform: translateX(10px) scale(1.015); }
+  70%  { transform: translateX(-3px) scale(1); }
+  100% { transform: translateX(0) scale(1); }
+}
+.report-log-row__where { color: var(--color-text); font-weight: 500; }

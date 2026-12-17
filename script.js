@@ -3,7 +3,7 @@
  * มีไว้ให้ดูใน Console ได้ทันทีว่าเบราว์เซอร์กำลังรันโค้ดชุดไหน
  * เคยเสียเวลาไล่บั๊กที่แก้ไปแล้วหลายรอบ เพราะเบราว์เซอร์ผู้ใช้ยังรันไฟล์เก่าที่จำไว้
  */
-const APP_VERSION = '20261210-1630';
+const APP_VERSION = '20261217-0930';
 console.log('%c[หน้าเว็บ] เวอร์ชัน ' + APP_VERSION, 'color:#3fb950;font-weight:bold');
 
 /* ===== อ้างอิง element ===== */
@@ -4510,14 +4510,30 @@ function renderReportLogList(result, label) {
     return;
   }
   reportLogList.innerHTML = events.map(item => {
-    const where = [item.book, item.sheet].filter(Boolean).join(' · ');
+    const where = [item.book, item.sheet].filter(Boolean).join(' › ');
+    const rowMatch = (item.detail || '').match(/แถวที่\s*(\d+)/);
+    const rowNo = rowMatch ? parseInt(rowMatch[1], 10) : 0;
+    const clickable = !!(item.book && item.sheet && rowNo);
     return `
-    <div class="report-log-row">
+    <div class="report-log-row${clickable ? ' report-log-row--clickable' : ''}"${clickable ? ` data-case-book="${escapeHtml(item.book)}" data-case-sheet="${escapeHtml(item.sheet)}" data-case-row="${rowNo}" title="คลิกเพื่อดูรายละเอียดเคสนี้ (ไฟล์ ${escapeHtml(item.book)} › แท็บ ${escapeHtml(item.sheet)} › แถวที่ ${rowNo})"` : ''}>
       <b>${escapeHtml(item.time)}</b> · <span class="report-log-row__action${item.action === 'ออกจากระบบ' ? ' report-log-row__action--logout' : ''}">${escapeHtml(item.action)}</span> · ${escapeHtml(item.editor)}
-      ${where ? `<div class="report-log-row__where">📄 ${escapeHtml(where)}</div>` : ''}
+      ${where ? `<div class="report-log-row__where">📄 ${escapeHtml(where)}${rowNo ? ` › แถวที่ ${rowNo}` : ''}</div>` : ''}
       ${item.detail ? `<div class="report-log-row__detail">${formatEventDetail_(item.detail)}</div>` : ''}
     </div>`;
   }).join('');
+}
+
+// คลิกรายการในประวัติ → เปิดรายละเอียดเคสของแถวนั้น (แบบเดียวกับคลิกแถวในตาราง) พร้อมเอฟเฟกต์คลื่น
+if (reportLogList) {
+  reportLogList.addEventListener('click', (evt) => {
+    if (evt.target.closest('a')) return;
+    const el = evt.target.closest('.report-log-row--clickable');
+    if (!el) return;
+    el.classList.remove('report-log-row--wave');
+    void el.offsetWidth;
+    el.classList.add('report-log-row--wave');
+    openCaseModal({ book: el.dataset.caseBook, sheet: el.dataset.caseSheet, row: parseInt(el.dataset.caseRow, 10) });
+  });
 }
 
 function setReportStatus(message, type) {
