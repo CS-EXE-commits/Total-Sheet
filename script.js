@@ -3,7 +3,7 @@
  * มีไว้ให้ดูใน Console ได้ทันทีว่าเบราว์เซอร์กำลังรันโค้ดชุดไหน
  * เคยเสียเวลาไล่บั๊กที่แก้ไปแล้วหลายรอบ เพราะเบราว์เซอร์ผู้ใช้ยังรันไฟล์เก่าที่จำไว้
  */
-const APP_VERSION = '20261217-0930';
+const APP_VERSION = '20261220-0700';
 console.log('%c[หน้าเว็บ] เวอร์ชัน ' + APP_VERSION, 'color:#3fb950;font-weight:bold');
 
 /* ===== อ้างอิง element ===== */
@@ -709,15 +709,18 @@ const SHEET_ICON_SVG_ = '<svg viewBox="0 0 24 24" width="16" height="16" fill="n
 /** เปิดชีทจริงในแท็บใหม่ ตรงแถว/คอลัมน์ที่มีข้อมูล (เปิดหน้าต่างรอก่อนทันทีเพื่อไม่ให้ถูกบล็อกป๊อปอัป) */
 async function openInSheet_(book, sheet, row, btn) {
   if (!book || !sheet || !row) return;
-  const w = window.open('about:blank', '_blank');
+  const w = window.open('', '_blank');
+  // ระหว่างรอ แสดงข้อความในแท็บที่เปิด ไม่ให้เป็นหน้าว่าง (ไฟล์ใหญ่ครั้งแรกอาจรอหลายสิบวินาที)
+  const note = (msg) => { if (w) { try { w.document.open(); w.document.write('<!doctype html><meta charset="utf-8"><title>เปิดชีท</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:#15171c;color:#dfe3ea;font-family:sans-serif"><p style="text-align:center;line-height:1.7">' + msg + '</p></body>'); w.document.close(); } catch (e) { /* ignore */ } } };
+  note('กำลังเปิดชีท…<br><small>ไฟล์ใหญ่ครั้งแรกอาจใช้เวลาสักครู่</small>');
   if (btn) btn.disabled = true;
   try {
-    const r = await jsonpRequest(apiUrl({ action: 'sheetLink', book: book, sheet: sheet, row: row }));
+    const r = await jsonpRequest(apiUrl({ action: 'sheetLink', book: book, sheet: sheet, row: row }), 90000);
     if (!r.ok) throw new Error(r.error || 'หาลิงก์ชีทไม่สำเร็จ');
     if (w) { try { w.opener = null; } catch (e) { /* ignore */ } w.location.href = r.url; }
     else window.open(r.url, '_blank');
   } catch (err) {
-    if (w) w.close();
+    note('เปิดชีทไม่สำเร็จ: ' + String(err.message || err).replace(/[<>&]/g, '') + '<br><small>ปิดแท็บนี้แล้วลองกดอีกครั้ง</small>');
     showInfoToast_('เปิดชีทไม่สำเร็จ: ' + err.message);
   } finally {
     if (btn) btn.disabled = false;
